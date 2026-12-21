@@ -473,3 +473,41 @@ fn the_windows_menu_bar_overflows_before_the_command_center_and_restores_on_resi
     check_wide(cx);
     assert!(workbench.read_with(cx, |workbench, _| workbench.context_menu.is_none()));
 }
+
+/// menubar.ts `showCustomMenu` routes a hidden mnemonic through More even before the toggle bar appears.
+#[cfg(target_os = "windows")]
+#[gpui::test]
+fn the_windows_toggle_menu_bar_keeps_folded_help_open_after_redraw(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let user = std::env::temp_dir().join(format!("code-gpui-windows-menubar-toggle-{}", std::process::id())).join("User");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("settings.json"), r#"{ "window.menuBarVisibility": "toggle" }"#).unwrap();
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), user.clone(), None)));
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx));
+    cx.simulate_resize(gpui::size(px(700.), px(600.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menubar-0").is_none());
+    assert!(cx.debug_bounds("menubar-overflow").is_none());
+
+    let check_help = |cx: &mut VisualTestContext| {
+        assert!(cx.debug_bounds("menubar-overflow").is_some());
+        assert!(cx.debug_bounds("menubar-7").is_none());
+        workbench.read_with(cx, |workbench, _| {
+            let menu = workbench.context_menu.as_ref().expect("the overflow menu stays open");
+            assert!(menu.menubar);
+            assert_eq!(menu.levels.len(), 2);
+            let parent = menu.levels[1].parent.expect("Help opens as a submenu");
+            let MenuAction::Submenu { title, .. } = &menu.levels[0].actions[parent] else { panic!("expected a folded menu") };
+            assert_eq!(crate::menus::mnemonic_menu_label(title), "Help");
+        });
+    };
+    cx.simulate_keystrokes("alt-h");
+    cx.run_until_parked();
+    check_help(cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    check_help(cx);
+    std::fs::remove_dir_all(user.parent().unwrap()).unwrap();
+}

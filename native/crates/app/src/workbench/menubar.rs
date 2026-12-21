@@ -37,7 +37,6 @@ const NATIVE_MENU_BAR_HEIGHT: f32 = 24.;
 const APP_ICON_WIDTH: f32 = 35.;
 const MENU_TITLE_FONT_SIZE: f32 = 13.;
 const MENU_TITLE_PADDING: f32 = 8.;
-const OVERFLOW_LABEL: &str = "...";
 
 fn menu_title_width(label: &str, window: &Window) -> Pixels {
     px(super::panel::text_width(label, MENU_TITLE_FONT_SIZE, window).ceil() + 2. * MENU_TITLE_PADDING)
@@ -263,7 +262,7 @@ impl Workbench {
             "hidden" => px(0.),
             "toggle" if self.menubar_focus.state < MenubarState::Focused => px(0.),
             "compact" => px(APP_ICON_WIDTH),
-            _ => menu_title_width(OVERFLOW_LABEL, window),
+            _ => px(16. + 2. * MENU_TITLE_PADDING),
         };
         icon + menu
     }
@@ -298,7 +297,7 @@ impl Workbench {
         div()
             .flex()
             .when(show_icon, |left| left.child(icon))
-            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar_with_width(foreground, context, menu_width, window, cx)).flatten())
+            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, context, menu_width, window, cx)).flatten())
     }
 
     /// The menu bar Electron puts under the desktop's title bar on Linux (window.ts `hasNativeMenu`, GTK's menu bar):
@@ -308,17 +307,13 @@ impl Workbench {
             return None;
         }
         let foreground = self.color("menu.foreground");
-        let menubar = self.custom_menubar(foreground, None, window, cx)?;
+        let menubar = self.custom_menubar(foreground, None, None, window, cx)?;
         Some(div().debug_selector(|| "native-menubar".into()).w_full().h(px(NATIVE_MENU_BAR_HEIGHT)).flex_none().bg(self.color("menu.background")).child(menubar.h_full()))
     }
 
     /// menubarControl.ts `CustomMenubarControl`, the menu bar titlebarPart.ts puts after the app icon on Windows:
     /// a title per top-level menu, or one `menu` button under `compact`.
-    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        self.custom_menubar_with_width(foreground, context, None, window, cx)
-    }
-
-    fn custom_menubar_with_width(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, width: Option<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, width: Option<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let setting = self.setting("window.menuBarVisibility");
         let visibility = menubar_visibility(&setting);
         // menubar.ts `HIDDEN`: `toggle` shows the bar only while Alt has focused it or a menu is open.
@@ -327,10 +322,6 @@ impl Workbench {
             "toggle" => self.menubar_focus.state >= MenubarState::Focused,
             _ => true,
         };
-        if !shown {
-            self.set_menubar_overflow(None, window, cx);
-            return None;
-        }
         let selection = self.color("menubar.selectionBackground");
         let selection_foreground = self.theme.color("menubar.selectionForeground");
         let focus_border = self.color("focusBorder");
@@ -389,7 +380,7 @@ impl Workbench {
             }).collect();
             let mut used = widths.iter().copied().fold(px(0.), |sum, width| sum + width);
             if used > width {
-                let overflow_width = menu_title_width(OVERFLOW_LABEL, window);
+                let overflow_width = px(16. + 2. * MENU_TITLE_PADDING);
                 for title_width in widths.into_iter().rev() {
                     titles.pop();
                     used -= title_width;
@@ -398,17 +389,24 @@ impl Workbench {
                     }
                 }
                 overflow_start = Some(titles.len());
-                titles.push(OVERFLOW_LABEL.into());
+                titles.push(Default::default());
             }
+        }
+        if !shown {
+            self.set_menubar_overflow(overflow_start, window, cx);
+            return None;
         }
         self.set_menubar_overflow(overflow_start, window, cx);
         let buttons = titles.into_iter().enumerate().map(|(index, title)| {
             let overflow = overflow_start == Some(index);
             let group: SharedString = if overflow { "menubar-overflow".into() } else { format!("menubar-{index}").into() };
             let highlighted = self.menubar_focus.highlighted(index);
-            let label = match self.menubar_focus.show_mnemonics {
-                true => underlined_mnemonic(&title).into_any_element(),
-                false => mnemonic_menu_label(&title).into_any_element(),
+            let label = if overflow {
+                self.icon("menubar-more", 16., 16., foreground).into_any_element()
+            } else if self.menubar_focus.show_mnemonics {
+                underlined_mnemonic(&title).into_any_element()
+            } else {
+                mnemonic_menu_label(&title).into_any_element()
             };
             // menubarControl.css: `.open` and `:focus` titles take the selection colors, `:focus` with the focus
             // border; the pointer's hover only while the focus is not in the bar.
