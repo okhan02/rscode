@@ -411,7 +411,8 @@ impl Workbench {
             let group: SharedString = if overflow { "menubar-overflow".into() } else { format!("menubar-{index}").into() };
             let highlighted = self.menubar_focus.highlighted(index);
             let label = if overflow {
-                self.icon("menubar-more", 16., 16., foreground).into_any_element()
+                let icon_color = if highlighted { selection_foreground.unwrap_or(foreground) } else { foreground };
+                self.icon("menubar-more", 16., 16., icon_color).into_any_element()
             } else if self.menubar_focus.show_mnemonics {
                 underlined_mnemonic(&title).into_any_element()
             } else {

@@ -320,6 +320,12 @@ impl Workbench {
         if self.menubar_focus.pending_mnemonic.is_some()
             || (self.menubar_focus.state < MenubarState::Focused && menubar_visibility(&self.setting("window.menuBarVisibility")) == "toggle")
         {
+            // Only a drawn title bar or Linux's separate menu row can resume the mnemonic.
+            let draws_menu = if self.has_native_menu() { !crate::full_screen::is_full_screen(window) } else { self.shows_custom_title_bar(window) };
+            if !draws_menu {
+                self.menubar_focus.pending_mnemonic = None;
+                return;
+            }
             self.menubar_focus.pending_mnemonic = Some(index);
             self.menubar_focus.focused = Some(index);
             self.set_menubar_state(MenubarState::Focused, window, cx);
