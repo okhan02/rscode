@@ -492,12 +492,13 @@ fn the_windows_toggle_menu_bar_keeps_folded_help_open_after_redraw(cx: &mut Test
     assert!(cx.debug_bounds("menubar-overflow").is_none());
 
     let check_help = |cx: &mut VisualTestContext| {
-        assert!(cx.debug_bounds("menubar-overflow").is_some());
+        let overflow = cx.debug_bounds("menubar-overflow").expect("the overflow button is visible");
         assert!(cx.debug_bounds("menubar-7").is_none());
         workbench.read_with(cx, |workbench, _| {
             let menu = workbench.context_menu.as_ref().expect("the overflow menu stays open");
             assert!(menu.menubar);
             assert_eq!(menu.levels.len(), 2);
+            assert_eq!(menu.levels[0].origin, overflow.bottom_left());
             let parent = menu.levels[1].parent.expect("Help opens as a submenu");
             let MenuAction::Submenu { title, .. } = &menu.levels[0].actions[parent] else { panic!("expected a folded menu") };
             assert_eq!(crate::menus::mnemonic_menu_label(title), "Help");

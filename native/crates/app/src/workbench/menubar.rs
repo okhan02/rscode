@@ -397,6 +397,15 @@ impl Workbench {
             return None;
         }
         self.set_menubar_overflow(overflow_start, window, cx);
+        if let Some(index) = self.menubar_focus.pending_mnemonic {
+            // Defer from this draw so the buttons' bounds trackers run before either menu level opens.
+            let workbench = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                if let Some(workbench) = workbench.upgrade() {
+                    workbench.update(cx, |workbench, cx| workbench.resume_menubar_mnemonic(index, window, cx));
+                }
+            });
+        }
         let buttons = titles.into_iter().enumerate().map(|(index, title)| {
             let overflow = overflow_start == Some(index);
             let group: SharedString = if overflow { "menubar-overflow".into() } else { format!("menubar-{index}").into() };
