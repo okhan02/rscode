@@ -365,7 +365,7 @@ impl Workbench {
         // The modal part covers the grid's webviews.
         let modal = self.modal_group_open().then(|| self.editors.group_tabs(crate::editor::MODAL_GROUP)).and_then(|(editors, active)| active.map(|index| &editors[index]));
         let modal = modal.map(|editor| (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id));
-        let gpui_focused = window.focused(cx).is_some();
+        let mut gpui_focused = window.focused(cx).is_some();
         let mut created = Vec::new();
         let mut revived = Vec::new();
         for panel in &mut self.webview_panels.panels {
@@ -383,7 +383,16 @@ impl Workbench {
             panel.covered = !panel.has_element() && (covered || modal.as_ref().is_some_and(|modal| !panel.covers(modal)));
             match (&panel.webview, shown) {
                 (Some(webview), true) if panel.covered => webview.hide(),
-                (Some(webview), true) if gpui_focused => webview.release_keyboard(),
+                (Some(webview), true) => {
+                    // A click can focus WebView2 a frame before the host page's 250 ms focus poll.
+                    if webview.take_native_focus() && gpui_focused && webview.has_keyboard() {
+                        window.blur(cx);
+                        gpui_focused = window.focused(cx).is_some();
+                    }
+                    if gpui_focused {
+                        webview.release_keyboard();
+                    }
+                }
                 (Some(webview), false) if panel.retain_context_when_hidden => webview.hide(),
                 (Some(_), false) => panel.webview = None,
                 _ => {}
@@ -1339,6 +1348,43 @@ mod tests {
     /// webviewElement.ts `did-context-menu`: `MenuId.WebviewContext` in the press's `data-vscode-context` keys and
     /// `webviewId`, its commands given that context and `webview`; Cut, Copy and Paste unless
     /// `preventDefaultContextMenuItems` (webview.contribution.ts).
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn webview2_keeps_keyboard_through_render_before_did_focus(cx: &mut gpui::TestAppContext) {
+        let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+        let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+        let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(std::sync::mpsc::channel().0), cx));
+        let got_focus = Rc::new(Cell::new(false));
+        let keyboard = Rc::new(Cell::new(false));
+        workbench.update_in(cx, |workbench, window, cx| {
+            let init = json!({ "title": "Preview", "panelOptions": {}, "webviewOptions": {} });
+            drop(workbench.handle_webview_request("$createWebviewPanel", &[json!({ "id": "ext" }), json!("h1"), json!("preview"), init, json!({ "viewColumn": 0, "preserveFocus": true })], window, cx));
+            window.focus(&workbench.editor_focus, cx);
+            assert!(workbench.editor_focus.is_focused(window));
+            workbench.webview_panel_mut("h1").unwrap().webview = Some(Webview::for_focus_test(got_focus.clone(), keyboard.clone()));
+            keyboard.set(true);
+            got_focus.set(true);
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            drop(window.draw(cx));
+            assert!(window.focused(cx).is_none());
+            assert!(keyboard.get(), "the render must not release WebView2's keyboard");
+            assert!(!got_focus.get());
+        });
+
+        workbench.update_in(cx, |workbench, window, cx| {
+            window.focus(&workbench.editor_focus, cx);
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            drop(window.draw(cx));
+            assert!(workbench.read(cx).editor_focus.is_focused(window));
+            assert!(!keyboard.get(), "refocusing the editor releases WebView2's keyboard");
+        });
+    }
+
     #[gpui::test]
     fn a_webview_right_click_shows_the_webview_context_menu(cx: &mut gpui::TestAppContext) {
         use crate::menus::{Entry, MenuAction, MenuId, MenuItem};
