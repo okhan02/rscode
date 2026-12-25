@@ -131,7 +131,7 @@ fn pre_dir_on(app_root: &Path, os: Os) -> PathBuf {
 
 impl Webview {
     #[cfg(all(test, target_os = "windows"))]
-    pub(crate) fn for_focus_test(got_focus: Rc<std::cell::Cell<bool>>, keyboard: Rc<std::cell::Cell<bool>>) -> Self {
+    pub(crate) fn for_focus_test(got_focus: Rc<std::cell::Cell<Option<u64>>>, keyboard: Rc<std::cell::Cell<bool>>) -> Self {
         let native = Native::for_focus_test(got_focus, keyboard);
         let resources = Rc::new(Resources { id: String::new(), pre_dir: PathBuf::new(), roots: RefCell::default(), events: futures::channel::mpsc::unbounded().0 });
         Self { native, resources, pending: None }
@@ -265,10 +265,10 @@ impl Webview {
         self.native.has_keyboard()
     }
 
-    /// Consume a WebView2 focus transition before the host page reports `did-focus`.
-    pub fn take_native_focus(&self) -> bool {
+    /// Consume a WebView2 focus transition that a newer GPUI focus request has not superseded.
+    pub fn take_native_focus(&self, _window: &gpui::Window) -> bool {
         #[cfg(target_os = "windows")]
-        return self.native.take_native_focus();
+        return self.native.take_native_focus(_window);
         #[cfg(not(target_os = "windows"))]
         false
     }

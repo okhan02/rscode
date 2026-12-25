@@ -66,7 +66,7 @@ fn runtime_installed() -> bool {
 pub struct Host {
     hwnd: HWND,
     /// WebView2 gained focus since the last panel update, before the page's focus poll.
-    got_focus: Rc<Cell<bool>>,
+    got_focus: Rc<Cell<Option<u64>>>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
     webview: RefCell<Option<ICoreWebView2>>,
     /// The frame last set, in the parent's physical pixels.
@@ -130,7 +130,7 @@ impl Native {
     pub(super) fn new(window: &Window, resources: Rc<Resources>, url: String) -> Self {
         let parent = gpui_hwnd(window);
         let host = Rc::new(Host { hwnd: child_window(parent), ..Host::default() });
-        create(host.clone(), resources, url);
+        create(host.clone(), resources, url, window.focus_request_generation_reader());
         Native {
             host,
             parent,
@@ -140,12 +140,12 @@ impl Native {
     }
 
     #[cfg(test)]
-    pub(super) fn for_focus_test(got_focus: Rc<Cell<bool>>, keyboard: Rc<Cell<bool>>) -> Self {
+    pub(super) fn for_focus_test(got_focus: Rc<Cell<Option<u64>>>, keyboard: Rc<Cell<bool>>) -> Self {
         Self { host: Rc::new(Host { got_focus, ..Host::default() }), parent: HWND::default(), test_keyboard: Some(keyboard) }
     }
 
-    pub(super) fn take_native_focus(&self) -> bool {
-        self.host.got_focus.take()
+    pub(super) fn take_native_focus(&self, window: &Window) -> bool {
+        self.host.got_focus.take() == Some(window.focus_request_generation())
     }
 
     pub(super) fn view(&self) -> View {
@@ -170,7 +170,7 @@ impl Native {
 
     /// Gives the keyboard back to GPUI's window.
     pub(super) fn release_keyboard(&self) {
-        self.host.got_focus.set(false);
+        self.host.got_focus.set(None);
         #[cfg(test)]
         if let Some(keyboard) = &self.test_keyboard {
             keyboard.set(false);
@@ -232,7 +232,7 @@ impl Drop for Native {
 }
 
 /// Makes the environment, then the controller in `host`, then loads `url` once the bridge script is in place.
-fn create(host: Rc<Host>, resources: Rc<Resources>, url: String) {
+fn create(host: Rc<Host>, resources: Rc<Resources>, url: String, focus_request_generation: impl Fn() -> u64 + 'static) {
     let folder = data_folder();
     let created = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
         result.inspect_err(|error| eprintln!("[webview] WebView2: {error}"))?;
@@ -245,7 +245,7 @@ fn create(host: Rc<Host>, resources: Rc<Resources>, url: String) {
         let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
             result.inspect_err(|error| eprintln!("[webview] WebView2: {error}"))?;
             let controller = controller.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
-            attach(&host, &controller_environment, controller, resources, url).inspect_err(|error| eprintln!("[webview] WebView2: {error}"))
+            attach(&host, &controller_environment, controller, resources, url, focus_request_generation).inspect_err(|error| eprintln!("[webview] WebView2: {error}"))
         }));
         // SAFETY: the host window is alive: `closed` is not set.
         unsafe { environment.CreateCoreWebView2Controller(hwnd, &made) }.inspect_err(|error| eprintln!("[webview] WebView2: {error}"))
@@ -278,7 +278,7 @@ fn data_folder() -> HSTRING {
     }
 }
 
-fn attach(host: &Host, environment: &ICoreWebView2Environment, controller: ICoreWebView2Controller, resources: Rc<Resources>, url: String) -> windows::core::Result<()> {
+fn attach(host: &Host, environment: &ICoreWebView2Environment, controller: ICoreWebView2Controller, resources: Rc<Resources>, url: String, focus_request_generation: impl Fn() -> u64 + 'static) -> windows::core::Result<()> {
     // SAFETY: WebView2 calls on GPUI's main thread, the thread of every object here.
     unsafe {
         if host.closed.get() {
@@ -305,7 +305,7 @@ fn attach(host: &Host, environment: &ICoreWebView2Environment, controller: ICore
         let got_focus = host.got_focus.clone();
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
-                got_focus.set(true);
+                got_focus.set(Some(focus_request_generation()));
                 Ok(())
             })),
             &mut token,
